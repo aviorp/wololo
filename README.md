@@ -43,7 +43,7 @@ Live coaching (Windows only):
 
 ```
 wololo run --civ english [--enemy mongols] [--interval 10s] [--cooldown 35s] \
-           [--lang he] [--model gemini-2.5-flash] [--save-frames ./captures/game1] [--no-tts]
+           [--lang he] [--model gemini-3.8-flash] [--save-frames ./captures/game1] [--no-tts]
 ```
 
 - Samples the primary display every `--interval`. Press **F8** when your scout finds the enemy for an immediate "scout snap".
@@ -57,7 +57,7 @@ wololo run --civ english [--enemy mongols] [--interval 10s] [--cooldown 35s] \
 Offline replay (macOS or Windows):
 
 ```
-wololo replay --dir ./captures/game1 --civ english [--enemy mongols] [--lang he] [--model gemini-2.5-flash] [--tts]
+wololo replay --dir ./captures/game1 --civ english [--enemy mongols] [--lang he] [--model gemini-3.8-flash] [--tts]
 ```
 
 Runs the `.png`/`.jpg` files of the folder, sorted by name, through the same state and model pipeline. Use it to tune prompts and your guide without playing. TTS is off unless you pass `--tts`.

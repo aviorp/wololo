@@ -26,7 +26,7 @@ const (
 )
 
 const (
-	DEFAULT_MODEL    = "gemini-2.5-flash"
+	DEFAULT_MODEL    = "gemini-3.8-flash"
 	DEFAULT_INTERVAL = 10 * time.Second
 	DEFAULT_COOLDOWN = 35 * time.Second
 	MIN_INTERVAL     = time.Second
