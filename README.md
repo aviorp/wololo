@@ -6,6 +6,13 @@ A real-time strategic coach for Age of Empires IV. It looks at your screen every
 - One Windows `.exe`, built with `CGO_ENABLED=0`. No runtime dependencies.
 - Develop on macOS, play on Windows.
 
+## Privacy
+
+- Every sample is a screenshot of your **whole primary display**, not only the game. Chat, notifications and any other window on that screen are in the picture.
+- Each screenshot, your guide text and the match state are sent to Google's Gemini API. How Google may use that data depends on your API plan, so check the Gemini API terms for your key.
+- The text of each spoken callout is sent to Microsoft's Edge "read aloud" service. `--no-tts` turns this off.
+- Screenshots are written to disk only when you pass `--save-frames`.
+
 ## Setup
 
 1. Get a Gemini API key and put it in a `.env` file next to `wololo.exe` (or in the folder you run it from):
@@ -57,7 +64,6 @@ Stop either command with Ctrl+C.
 - Speech uses the Edge "read aloud" service (voices `he-IL-AvriNeural` and `en-US-GuyNeural`). It is an unofficial endpoint. If it starts answering HTTP 403, update the constants in `tts/edge_const.go` from `constants.py` of [rany2/edge-tts](https://github.com/rany2/edge-tts).
 - Audio is played inside the process, so no media player window appears and game focus is never touched.
 - Only the compact JSON state is carried between model calls. Old frames are never resent.
-- Frames you send, and the guide text, go to the Gemini API.
 
 ## Windows manual test checklist
 
