@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
+
+	"go.uber.org/zap"
 
 	"github.com/aviorp/wololo/config"
 	"github.com/aviorp/wololo/llm"
@@ -28,10 +31,10 @@ const (
 )
 
 const (
-	FRAME_MIME     = "image/jpeg"
-	MAX_GUIDE_SIZE = 200 << 10
-	MaxSpeakWords  = 15
-	FloatThreshold = 800
+	FRAME_MIME      = "image/jpeg"
+	MAX_GUIDE_SIZE  = 200 << 10
+	MAX_SPEAK_WORDS = 15
+	FLOAT_THRESHOLD = 800
 )
 
 // Response is the model's structured answer.
@@ -50,12 +53,16 @@ type Result struct {
 }
 
 type Coach struct {
+	log    *zap.SugaredLogger
 	client llm.Client
 	system string
 	state  *state.State
 }
 
-func LoadGuide(path string) (string, error) {
+func LoadGuide(ctx context.Context, path string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("reading guide: %w", err)
@@ -66,8 +73,9 @@ func LoadGuide(path string) (string, error) {
 	return string(data), nil
 }
 
-func New(client llm.Client, cfg config.Config, guide string) *Coach {
+func New(client llm.Client, cfg config.Config, guide string, log *zap.SugaredLogger) *Coach {
 	return &Coach{
+		log:    log,
 		client: client,
 		system: BuildSystem(cfg.Civ, cfg.Enemy, cfg.Lang, guide),
 		state:  state.New(),
@@ -101,11 +109,15 @@ func (c *Coach) Analyze(ctx context.Context, frame []byte, trigger Trigger) (Res
 	if resp.Speak != nil {
 		res.Speak = strings.TrimSpace(*resp.Speak)
 	}
-	if res.Speak != "" {
-		c.state.AddCallout(res.Speak)
+	if n := len(strings.Fields(res.Speak)); n > MAX_SPEAK_WORDS {
+		c.log.Warnw("callout dropped: too long", "words", n, "max", MAX_SPEAK_WORDS, "text", res.Speak)
+		res.Speak = ""
 	}
 	return res, nil
 }
+
+// RecordCallout stores a line that was actually played, so the model does not repeat it.
+func (c *Coach) RecordCallout(text string) { c.state.AddCallout(text) }
 
 // ParseResponse decodes and validates the model output. An empty `speak` counts as null.
 func ParseResponse(raw string) (Response, error) {
@@ -113,6 +125,9 @@ func ParseResponse(raw string) (Response, error) {
 	dec := json.NewDecoder(strings.NewReader(raw))
 	if err := dec.Decode(&r); err != nil {
 		return Response{}, fmt.Errorf("malformed model response: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Response{}, errors.New("model response has trailing data after the JSON value")
 	}
 	if r.Speak != nil && strings.TrimSpace(*r.Speak) == "" {
 		r.Speak = nil
@@ -182,8 +197,8 @@ func BuildSystem(civ, enemy, lang, guide string) string {
 	fmt.Fprintf(&b, "My civilization: %s\nEnemy civilization: %s\n\n", civ, enemyLine)
 	b.WriteString("Rules:\n")
 	b.WriteString("1. Speak ONLY when something new and actionable happens: an enemy scouting read, a timing window from the guide, a severe macro float, or an idle / age-up reminder.\n")
-	fmt.Fprintf(&b, "2. A severe macro float means more than %d unspent of one resource.\n", FloatThreshold)
-	fmt.Fprintf(&b, "3. `speak` is exactly one short spoken sentence of at most %d words, in %s. Use null when nothing changed.\n", MaxSpeakWords, languageRule(lang))
+	fmt.Fprintf(&b, "2. A severe macro float means more than %d unspent of one resource.\n", FLOAT_THRESHOLD)
+	fmt.Fprintf(&b, "3. `speak` is exactly one short spoken sentence of at most %d words, in %s. Use null when nothing changed.\n", MAX_SPEAK_WORDS, languageRule(lang))
 	b.WriteString("4. Never repeat or paraphrase anything in last_callouts or already in spotted_events.\n")
 	b.WriteString("5. urgency is `high` only when waiting would cost the game (incoming attack, about to lose units, large float); otherwise `low`.\n")
 	b.WriteString("6. state_update contains only what you can read from this frame: game_clock (mm:ss), my_age, enemy_age, my_resources (all four numbers), and new spotted_events (short facts, one per item). Leave a field out when unsure.\n")

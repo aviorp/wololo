@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	edgeSampleRate = 24000
-	pollInterval   = 25 * time.Millisecond
+	EDGE_SAMPLE_RATE = 24000
+	POLL_INTERVAL    = 25 * time.Millisecond
 )
 
 // OtoPlayer plays MP3 in-process through oto. It never opens a window, so game focus is untouched.
@@ -30,7 +30,7 @@ func NewOtoPlayer() *OtoPlayer { return &OtoPlayer{} }
 func (p *OtoPlayer) init() (*oto.Context, error) {
 	p.once.Do(func() {
 		c, ready, err := oto.NewContext(&oto.NewContextOptions{
-			SampleRate:   edgeSampleRate,
+			SampleRate:   EDGE_SAMPLE_RATE,
 			ChannelCount: 2,
 			Format:       oto.FormatSignedInt16LE,
 		})
@@ -53,7 +53,7 @@ func (p *OtoPlayer) Play(ctx context.Context, mp3Data []byte) error {
 	if err != nil {
 		return fmt.Errorf("decoding mp3: %w", err)
 	}
-	if dec.SampleRate() != edgeSampleRate {
+	if dec.SampleRate() != EDGE_SAMPLE_RATE {
 		return fmt.Errorf("unexpected mp3 sample rate %d", dec.SampleRate())
 	}
 	pl := octx.NewPlayer(dec)
@@ -63,7 +63,7 @@ func (p *OtoPlayer) Play(ctx context.Context, mp3Data []byte) error {
 		case <-ctx.Done():
 			pl.Pause()
 			return ctx.Err()
-		case <-time.After(pollInterval):
+		case <-time.After(POLL_INTERVAL):
 		}
 	}
 	return nil

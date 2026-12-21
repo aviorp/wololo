@@ -32,7 +32,7 @@ const (
 	MIN_INTERVAL     = time.Second
 	ENV_API_KEY      = "GEMINI_API_KEY"
 	GUIDES_DIR       = "guides"
-	maxNameLen       = 64
+	MAX_NAME_LEN     = 64
 )
 
 type Config struct {
@@ -150,7 +150,7 @@ func ValidateName(field, name string, required bool) error {
 		}
 		return nil
 	}
-	if len(name) > maxNameLen {
+	if len(name) > MAX_NAME_LEN {
 		return fmt.Errorf("%s is too long", field)
 	}
 	if strings.Contains(name, "..") || strings.ContainsAny(name, `/\:`+"\x00") || strings.HasPrefix(name, ".") {

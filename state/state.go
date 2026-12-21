@@ -3,6 +3,7 @@ package state
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 )
 
 type Age string
@@ -16,9 +17,9 @@ const (
 )
 
 const (
-	MaxSpottedEvents = 20
-	MaxLastCallouts  = 5
-	maxTextLen       = 200
+	MAX_SPOTTED_EVENTS = 20
+	MAX_LAST_CALLOUTS  = 5
+	MAX_TEXT_LEN       = 200
 )
 
 func (a Age) Valid() bool {
@@ -38,6 +39,7 @@ type Resources struct {
 
 // State is the only history sent to the model. Old frames are never resent.
 type State struct {
+	mu            sync.Mutex
 	GameClock     string    `json:"game_clock"`
 	MyAge         Age       `json:"my_age"`
 	EnemyAge      Age       `json:"enemy_age"`
@@ -67,6 +69,8 @@ func New() *State {
 
 // Merge applies u. Unknown ages are ignored, new events are appended without duplicates and the list is capped.
 func (s *State) Merge(u Update) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if c := strings.TrimSpace(u.GameClock); c != "" {
 		s.GameClock = clip(c)
 	}
@@ -86,18 +90,22 @@ func (s *State) Merge(u Update) {
 		}
 		s.SpottedEvents = append(s.SpottedEvents, e)
 	}
-	s.SpottedEvents = tail(s.SpottedEvents, MaxSpottedEvents)
+	s.SpottedEvents = tail(s.SpottedEvents, MAX_SPOTTED_EVENTS)
 }
 
 func (s *State) AddCallout(text string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	text = clip(strings.TrimSpace(text))
 	if text == "" {
 		return
 	}
-	s.LastCallouts = tail(append(s.LastCallouts, text), MaxLastCallouts)
+	s.LastCallouts = tail(append(s.LastCallouts, text), MAX_LAST_CALLOUTS)
 }
 
 func (s *State) JSON() ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return json.Marshal(s)
 }
 
@@ -119,8 +127,8 @@ func tail(list []string, n int) []string {
 
 func clip(s string) string {
 	r := []rune(s)
-	if len(r) <= maxTextLen {
+	if len(r) <= MAX_TEXT_LEN {
 		return s
 	}
-	return string(r[:maxTextLen])
+	return string(r[:MAX_TEXT_LEN])
 }

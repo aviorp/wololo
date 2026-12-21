@@ -60,16 +60,16 @@ func TestMerge(t *testing.T) {
 			start: New,
 			upd: func() Update {
 				var ev []string
-				for i := 0; i < MaxSpottedEvents+7; i++ {
+				for i := 0; i < MAX_SPOTTED_EVENTS+7; i++ {
 					ev = append(ev, fmt.Sprintf("e%d", i))
 				}
 				return Update{SpottedEvents: ev}
 			}(),
 			check: func(t *testing.T, s *State) {
-				if len(s.SpottedEvents) != MaxSpottedEvents {
+				if len(s.SpottedEvents) != MAX_SPOTTED_EVENTS {
 					t.Fatalf("len=%d", len(s.SpottedEvents))
 				}
-				if s.SpottedEvents[len(s.SpottedEvents)-1] != fmt.Sprintf("e%d", MaxSpottedEvents+6) {
+				if s.SpottedEvents[len(s.SpottedEvents)-1] != fmt.Sprintf("e%d", MAX_SPOTTED_EVENTS+6) {
 					t.Fatalf("newest dropped: %v", s.SpottedEvents)
 				}
 			},
@@ -79,7 +79,7 @@ func TestMerge(t *testing.T) {
 			start: New,
 			upd:   Update{SpottedEvents: []string{strings.Repeat("x", 1000)}},
 			check: func(t *testing.T, s *State) {
-				if len([]rune(s.SpottedEvents[0])) != maxTextLen {
+				if len([]rune(s.SpottedEvents[0])) != MAX_TEXT_LEN {
 					t.Fatalf("not clipped: %d", len(s.SpottedEvents[0]))
 				}
 			},
@@ -96,11 +96,11 @@ func TestMerge(t *testing.T) {
 
 func TestAddCalloutCap(t *testing.T) {
 	s := New()
-	for i := 0; i < MaxLastCallouts+3; i++ {
+	for i := 0; i < MAX_LAST_CALLOUTS+3; i++ {
 		s.AddCallout(fmt.Sprintf("c%d", i))
 	}
 	s.AddCallout("   ")
-	if len(s.LastCallouts) != MaxLastCallouts {
+	if len(s.LastCallouts) != MAX_LAST_CALLOUTS {
 		t.Fatalf("len=%d", len(s.LastCallouts))
 	}
 	if s.LastCallouts[0] != "c3" {

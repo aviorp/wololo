@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.uber.org/zap"
+
 	"github.com/aviorp/wololo/config"
 	"github.com/aviorp/wololo/llm"
 	"github.com/aviorp/wololo/state"
@@ -70,6 +72,8 @@ func TestParseResponse(t *testing.T) {
 				}
 			},
 		},
+		{name: "trailing data", raw: `{"state_update":{},"speak":null,"urgency":"low","reason":""} {"x":1}`, wantErr: true},
+		{name: "trailing whitespace ok", raw: "{\"state_update\":{},\"speak\":null,\"urgency\":\"low\",\"reason\":\"\"}\n  "},
 		{name: "malformed", raw: `{"speak": "x"`, wantErr: true},
 		{name: "not json", raw: `I think you should build archers`, wantErr: true},
 		{name: "bad urgency", raw: `{"state_update":{},"speak":"hi","urgency":"medium","reason":""}`, wantErr: true},
@@ -141,20 +145,29 @@ func TestBuildSystem(t *testing.T) {
 func TestAnalyze(t *testing.T) {
 	cfg := config.Config{Civ: "english", Lang: config.LANG_ENGLISH}
 	tests := []struct {
-		name        string
-		reply       string
-		err         error
-		wantErr     bool
-		wantSpeak   string
-		wantClock   string
-		wantCallout int
+		name      string
+		reply     string
+		err       error
+		wantErr   bool
+		wantSpeak string
+		wantClock string
 	}{
 		{
-			name:        "speaks and records callout",
-			reply:       `{"state_update":{"game_clock":"03:00","spotted_events":["enemy scout"]},"speak":"Wall your wood line","urgency":"low","reason":"r"}`,
-			wantSpeak:   "Wall your wood line",
-			wantClock:   "03:00",
-			wantCallout: 1,
+			name:      "speaks without recording the callout",
+			reply:     `{"state_update":{"game_clock":"03:00","spotted_events":["enemy scout"]},"speak":"Wall your wood line","urgency":"low","reason":"r"}`,
+			wantSpeak: "Wall your wood line",
+			wantClock: "03:00",
+		},
+		{
+			name:      "too many words is dropped but state still updates",
+			reply:     `{"state_update":{"game_clock":"05:00"},"speak":"one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen","urgency":"low","reason":"r"}`,
+			wantClock: "05:00",
+		},
+		{
+			name:      "exactly max words is kept",
+			reply:     `{"state_update":{"game_clock":"05:30"},"speak":"one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen","urgency":"low","reason":"r"}`,
+			wantSpeak: "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen",
+			wantClock: "05:30",
 		},
 		{
 			name:      "null speak still updates state",
@@ -167,7 +180,7 @@ func TestAnalyze(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := &fakeLLM{reply: tt.reply, err: tt.err}
-			c := New(f, cfg, "guide")
+			c := New(f, cfg, "guide", zap.NewNop().Sugar())
 			res, err := c.Analyze(context.Background(), []byte{1, 2, 3}, TRIGGER_SCOUT)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err=%v wantErr=%v", err, tt.wantErr)
@@ -178,8 +191,8 @@ func TestAnalyze(t *testing.T) {
 			if c.State().GameClock != tt.wantClock {
 				t.Errorf("clock=%q want %q", c.State().GameClock, tt.wantClock)
 			}
-			if len(c.State().LastCallouts) != tt.wantCallout {
-				t.Errorf("callouts=%v", c.State().LastCallouts)
+			if len(c.State().LastCallouts) != 0 {
+				t.Errorf("analyze must not record callouts: %v", c.State().LastCallouts)
 			}
 			if f.last.ImageMIME != FRAME_MIME || len(f.last.Image) != 3 || !strings.Contains(f.last.Prompt, "scout snap") || f.last.Schema == nil {
 				t.Errorf("request not built correctly: %+v", f.last)
@@ -190,10 +203,11 @@ func TestAnalyze(t *testing.T) {
 
 func TestAnalyzeSendsPreviousState(t *testing.T) {
 	f := &fakeLLM{reply: `{"state_update":{"game_clock":"07:07"},"speak":"Go","urgency":"low","reason":""}`}
-	c := New(f, config.Config{Civ: "english", Lang: "en"}, "g")
+	c := New(f, config.Config{Civ: "english", Lang: "en"}, "g", zap.NewNop().Sugar())
 	if _, err := c.Analyze(context.Background(), []byte{1}, TRIGGER_TIMER); err != nil {
 		t.Fatal(err)
 	}
+	c.RecordCallout("Go")
 	if _, err := c.Analyze(context.Background(), []byte{1}, TRIGGER_TIMER); err != nil {
 		t.Fatal(err)
 	}

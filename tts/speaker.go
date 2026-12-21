@@ -32,23 +32,27 @@ type QueueSpeaker struct {
 	cooldown time.Duration
 	clock    Clock
 
-	mu     sync.Mutex
-	last   time.Time
-	jobs   chan job
-	active sync.WaitGroup
-	done   chan struct{}
-	stop   context.CancelFunc
+	onPlayed func(text string)
+
+	mu      sync.Mutex
+	last    time.Time
+	jobs    chan job
+	pending int
+	idle    chan struct{} // open while pending > 0, closed when it reaches 0
+	done    chan struct{}
+	stop    context.CancelFunc
 }
 
 var _ Speaker = (*QueueSpeaker)(nil)
 
 // NewQueueSpeaker starts the worker. It stops when ctx is cancelled or Close is called.
-func NewQueueSpeaker(ctx context.Context, log *zap.SugaredLogger, synth Synthesizer, player Player, cooldown time.Duration, clock Clock) *QueueSpeaker {
+// onPlayed, if set, receives each line right before it is played.
+func NewQueueSpeaker(ctx context.Context, log *zap.SugaredLogger, synth Synthesizer, player Player, cooldown time.Duration, clock Clock, onPlayed func(text string)) *QueueSpeaker {
 	if clock == nil {
 		clock = time.Now
 	}
 	s := &QueueSpeaker{
-		log: log, synth: synth, player: player, cooldown: cooldown, clock: clock,
+		log: log, synth: synth, player: player, cooldown: cooldown, clock: clock, onPlayed: onPlayed,
 		jobs: make(chan job, 1),
 		done: make(chan struct{}),
 	}
@@ -69,7 +73,9 @@ func (s *QueueSpeaker) run(ctx context.Context) {
 			return
 		case j := <-s.jobs:
 			s.speakNow(ctx, j)
-			s.active.Done()
+			s.mu.Lock()
+			s.finish()
+			s.mu.Unlock()
 		}
 	}
 }
@@ -79,6 +85,9 @@ func (s *QueueSpeaker) speakNow(ctx context.Context, j job) {
 	if err != nil {
 		s.log.Warnw("tts synthesis failed", "error", err)
 		return
+	}
+	if s.onPlayed != nil {
+		s.onPlayed(j.text)
 	}
 	if err := s.player.Play(ctx, audio); err != nil {
 		s.log.Warnw("tts playback failed", "error", err)
@@ -97,7 +106,7 @@ func (s *QueueSpeaker) Speak(text string, urgent bool) {
 	}
 	s.last = now
 
-	s.active.Add(1)
+	s.begin()
 	select {
 	case s.jobs <- job{text: text}:
 		return
@@ -107,22 +116,40 @@ func (s *QueueSpeaker) Speak(text string, urgent bool) {
 	// Only Speak sends and it holds mu, so the send below cannot block.
 	select {
 	case <-s.jobs:
-		s.active.Done()
+		s.finish()
 		s.log.Debugw("waiting callout replaced")
 	default:
 	}
 	s.jobs <- job{text: text}
 }
 
+// begin and finish track queued or playing jobs. The caller holds mu.
+func (s *QueueSpeaker) begin() {
+	if s.pending == 0 {
+		s.idle = make(chan struct{})
+	}
+	s.pending++
+}
+
+func (s *QueueSpeaker) finish() {
+	s.pending--
+	if s.pending == 0 {
+		close(s.idle)
+	}
+}
+
 func (s *QueueSpeaker) Wait(ctx context.Context) {
-	idle := make(chan struct{})
-	go func() {
-		s.active.Wait()
-		close(idle)
-	}()
+	s.mu.Lock()
+	if s.pending == 0 {
+		s.mu.Unlock()
+		return
+	}
+	idle := s.idle
+	s.mu.Unlock()
 	select {
 	case <-idle:
 	case <-ctx.Done():
+	case <-s.done:
 	}
 }
 
@@ -132,14 +159,22 @@ func (s *QueueSpeaker) Close() {
 }
 
 // NoopSpeaker logs the sentence instead of speaking it.
-type NoopSpeaker struct{ log *zap.SugaredLogger }
+type NoopSpeaker struct {
+	log      *zap.SugaredLogger
+	onPlayed func(text string)
+}
 
 var _ Speaker = (*NoopSpeaker)(nil)
 
-func NewNoopSpeaker(log *zap.SugaredLogger) *NoopSpeaker { return &NoopSpeaker{log: log} }
+func NewNoopSpeaker(log *zap.SugaredLogger, onPlayed func(text string)) *NoopSpeaker {
+	return &NoopSpeaker{log: log, onPlayed: onPlayed}
+}
 
 func (n *NoopSpeaker) Speak(text string, urgent bool) {
 	n.log.Infow("callout (tts off)", "text", text, "urgent", urgent)
+	if n.onPlayed != nil {
+		n.onPlayed(text)
+	}
 }
 func (n *NoopSpeaker) Wait(context.Context) {}
 func (n *NoopSpeaker) Close()               {}

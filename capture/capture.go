@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/jpeg"
 	_ "image/png" // register the PNG decoder for replay
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,11 +18,13 @@ import (
 )
 
 const (
-	MaxWidth    = 1280
-	JPEGQuality = 75
-	// blackLumaMax is the mean 8-bit luma under which a frame counts as black.
-	blackLumaMax = 4
-	sampleStride = 16
+	MAX_WIDTH    = 1280
+	JPEG_QUALITY = 75
+	// BLACK_LUMA_MAX is the mean 8-bit luma under which a frame counts as black.
+	BLACK_LUMA_MAX = 4
+	SAMPLE_STRIDE  = 16
+	// MAX_IMAGE_PIXELS rejects replay files above 8K (7680x4320).
+	MAX_IMAGE_PIXELS = 7680 * 4320
 )
 
 // ErrWindowsOnly is returned by live capture on non-Windows builds.
@@ -39,7 +42,7 @@ type Frame struct {
 	Black bool
 }
 
-// Prepare resizes to at most MaxWidth (never upscales) and JPEG-encodes in memory.
+// Prepare resizes to at most MAX_WIDTH (never upscales) and JPEG-encodes in memory.
 func Prepare(img image.Image) (Frame, error) {
 	if img == nil {
 		return Frame{}, errors.New("nil image")
@@ -50,29 +53,42 @@ func Prepare(img image.Image) (Frame, error) {
 	}
 	black := mostlyBlack(img)
 	out := img
-	if b.Dx() > MaxWidth {
-		h := b.Dy() * MaxWidth / b.Dx()
+	if b.Dx() > MAX_WIDTH {
+		h := b.Dy() * MAX_WIDTH / b.Dx()
 		if h < 1 {
 			h = 1
 		}
-		dst := image.NewRGBA(image.Rect(0, 0, MaxWidth, h))
+		dst := image.NewRGBA(image.Rect(0, 0, MAX_WIDTH, h))
 		draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
 		out = dst
 	}
 	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: JPEGQuality}); err != nil {
+	if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: JPEG_QUALITY}); err != nil {
 		return Frame{}, fmt.Errorf("encoding jpeg: %w", err)
 	}
 	return Frame{JPEG: buf.Bytes(), Black: black}, nil
 }
 
 // PrepareFile decodes a .png/.jpg file and prepares it exactly like a live frame.
-func PrepareFile(path string) (Frame, error) {
+func PrepareFile(ctx context.Context, path string) (Frame, error) {
+	if err := ctx.Err(); err != nil {
+		return Frame{}, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return Frame{}, fmt.Errorf("opening image: %w", err)
 	}
 	defer func() { _ = f.Close() }()
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil {
+		return Frame{}, fmt.Errorf("decoding %s: %w", filepath.Base(path), err)
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > MAX_IMAGE_PIXELS {
+		return Frame{}, fmt.Errorf("%s is %dx%d, larger than 8K", filepath.Base(path), cfg.Width, cfg.Height)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return Frame{}, fmt.Errorf("rewinding image: %w", err)
+	}
 	img, _, err := image.Decode(f)
 	if err != nil {
 		return Frame{}, fmt.Errorf("decoding %s: %w", filepath.Base(path), err)
@@ -81,7 +97,10 @@ func PrepareFile(path string) (Frame, error) {
 }
 
 // ListImages returns the .png/.jpg/.jpeg files of dir sorted by name.
-func ListImages(dir string) ([]string, error) {
+func ListImages(ctx context.Context, dir string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("reading frames directory: %w", err)
@@ -103,12 +122,12 @@ func ListImages(dir string) ([]string, error) {
 func mostlyBlack(img image.Image) bool {
 	b := img.Bounds()
 	var sum, n uint64
-	for y := b.Min.Y; y < b.Max.Y; y += sampleStride {
-		for x := b.Min.X; x < b.Max.X; x += sampleStride {
+	for y := b.Min.Y; y < b.Max.Y; y += SAMPLE_STRIDE {
+		for x := b.Min.X; x < b.Max.X; x += SAMPLE_STRIDE {
 			r, g, bl, _ := img.At(x, y).RGBA()
 			sum += uint64((r + g + bl) / 3 >> 8)
 			n++
 		}
 	}
-	return n > 0 && sum/n < blackLumaMax
+	return n > 0 && sum/n < BLACK_LUMA_MAX
 }

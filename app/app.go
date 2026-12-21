@@ -19,9 +19,9 @@ import (
 )
 
 const (
-	framePattern  = "frame_%06d.jpg"
-	frameDirPerm  = 0o750
-	frameFilePerm = 0o600
+	FRAME_PATTERN   = "frame_%06d.jpg"
+	FRAME_DIR_PERM  = 0o750
+	FRAME_FILE_PERM = 0o600
 )
 
 type App struct {
@@ -34,7 +34,7 @@ type App struct {
 
 // New wires the app: guide, Gemini client, coach and speaker.
 func New(ctx context.Context, cfg config.Config, log *zap.SugaredLogger) (*App, error) {
-	guide, err := coach.LoadGuide(config.GuidePath(cfg.Civ))
+	guide, err := coach.LoadGuide(ctx, config.GuidePath(cfg.Civ))
 	if err != nil {
 		return nil, err
 	}
@@ -43,22 +43,28 @@ func New(ctx context.Context, cfg config.Config, log *zap.SugaredLogger) (*App, 
 		return nil, err
 	}
 
-	var speaker tts.Speaker = tts.NewNoopSpeaker(log)
+	co := coach.New(client, cfg, guide, log)
+	var speaker tts.Speaker = tts.NewNoopSpeaker(log, co.RecordCallout)
 	if cfg.TTS {
 		voice := tts.VOICE_ENGLISH
 		if cfg.Lang == config.LANG_HEBREW {
 			voice = tts.VOICE_HEBREW
 		}
-		cooldown := cfg.Cooldown // replay has no flag for it and the value is zero there
-		speaker = tts.NewQueueSpeaker(ctx, log, tts.NewEdge(voice), tts.NewOtoPlayer(), cooldown, nil)
+		speaker = tts.NewQueueSpeaker(ctx, log, tts.NewEdge(voice), tts.NewOtoPlayer(), cooldownFor(cfg), nil, co.RecordCallout)
 	}
+	return newApp(cfg, log, co, speaker), nil
+}
 
-	return &App{
-		cfg:     cfg,
-		log:     log,
-		coach:   coach.New(client, cfg, guide),
-		speaker: speaker,
-	}, nil
+func newApp(cfg config.Config, log *zap.SugaredLogger, co *coach.Coach, speaker tts.Speaker) *App {
+	return &App{cfg: cfg, log: log, coach: co, speaker: speaker}
+}
+
+// cooldownFor gives replay the same default as run, since replay has no cooldown flag.
+func cooldownFor(cfg config.Config) time.Duration {
+	if cfg.Mode == config.MODE_REPLAY {
+		return config.DEFAULT_COOLDOWN
+	}
+	return cfg.Cooldown
 }
 
 func (a *App) Close() { a.speaker.Close() }
@@ -71,9 +77,10 @@ func (a *App) Run(ctx context.Context) error {
 		return err
 	}
 	if a.cfg.SaveFrames != "" {
-		if err := os.MkdirAll(a.cfg.SaveFrames, frameDirPerm); err != nil {
+		if err := os.MkdirAll(a.cfg.SaveFrames, FRAME_DIR_PERM); err != nil {
 			return fmt.Errorf("creating save-frames dir: %w", err)
 		}
+		a.frameNo = highestFrame(a.cfg.SaveFrames)
 	}
 	snaps, err := hotkey.Listen(ctx, a.log)
 	if err != nil {
@@ -122,7 +129,7 @@ func (a *App) liveStep(ctx context.Context, grabber capture.Grabber, trigger coa
 
 // Replay runs every image in dir, in name order, through the same coach pipeline.
 func (a *App) Replay(ctx context.Context) error {
-	files, err := capture.ListImages(a.cfg.Dir)
+	files, err := capture.ListImages(ctx, a.cfg.Dir)
 	if err != nil {
 		return err
 	}
@@ -134,7 +141,7 @@ func (a *App) Replay(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		frame, err := capture.PrepareFile(path)
+		frame, err := capture.PrepareFile(ctx, path)
 		if err != nil {
 			a.log.Errorw("skipping frame", "file", filepath.Base(path), "error", err)
 			continue
@@ -153,7 +160,10 @@ func (a *App) analyze(ctx context.Context, jpegBytes []byte, trigger coach.Trigg
 		}
 		return
 	}
-	stateJSON, _ := a.coach.State().JSON()
+	stateJSON, err := a.coach.State().JSON()
+	if err != nil {
+		a.log.Warnw("encoding state for log failed", "error", err)
+	}
 	a.log.Infow("analyzed", "file", file, "trigger", trigger, "urgency", res.Urgency, "reason", res.Reason, "state", string(stateJSON))
 	if res.Speak != "" {
 		a.speaker.Speak(res.Speak, res.Urgency == coach.URGENCY_HIGH)
@@ -165,10 +175,34 @@ func (a *App) saveFrame(jpegBytes []byte) {
 		return
 	}
 	a.frameNo++
-	path := filepath.Join(a.cfg.SaveFrames, fmt.Sprintf(framePattern, a.frameNo))
-	if err := os.WriteFile(path, jpegBytes, frameFilePerm); err != nil {
+	path := filepath.Join(a.cfg.SaveFrames, fmt.Sprintf(FRAME_PATTERN, a.frameNo))
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, FRAME_FILE_PERM)
+	if err != nil {
+		a.log.Warnw("saving frame failed", "path", path, "error", err)
+		return
+	}
+	if _, err := f.Write(jpegBytes); err != nil {
 		a.log.Warnw("saving frame failed", "path", path, "error", err)
 	}
+	if err := f.Close(); err != nil {
+		a.log.Warnw("saving frame failed", "path", path, "error", err)
+	}
+}
+
+// highestFrame returns the largest frame index already in dir, or 0.
+func highestFrame(dir string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	highest := 0
+	for _, e := range entries {
+		var n int
+		if _, err := fmt.Sscanf(e.Name(), FRAME_PATTERN, &n); err == nil && n > highest {
+			highest = n
+		}
+	}
+	return highest
 }
 
 func drain(ch <-chan time.Time) {

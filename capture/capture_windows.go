@@ -11,7 +11,7 @@ import (
 	"github.com/kbinani/screenshot"
 )
 
-const primaryDisplay = 0
+const PRIMARY_DISPLAY = 0
 
 type Screen struct{}
 
@@ -28,7 +28,7 @@ func (s *Screen) Grab(ctx context.Context) (image.Image, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	img, err := screenshot.CaptureRect(screenshot.GetDisplayBounds(primaryDisplay))
+	img, err := screenshot.CaptureRect(screenshot.GetDisplayBounds(PRIMARY_DISPLAY))
 	if err != nil {
 		return nil, fmt.Errorf("capturing screen: %w", err)
 	}

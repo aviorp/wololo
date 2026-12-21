@@ -99,7 +99,7 @@ func TestCooldownAndUrgency(t *testing.T) {
 			base := now
 			clock := func() time.Time { return now }
 			synth, player := &fakeSynth{}, &fakePlayer{}
-			s := NewQueueSpeaker(ctx, zap.NewNop().Sugar(), synth, player, 35*time.Second, clock)
+			s := NewQueueSpeaker(ctx, zap.NewNop().Sugar(), synth, player, 35*time.Second, clock, nil)
 			defer s.Close()
 
 			for _, c := range tt.calls {
@@ -122,7 +122,7 @@ func TestReplaceNotQueue(t *testing.T) {
 	defer cancel()
 	synth := &fakeSynth{gate: make(chan struct{}), started: make(chan string, 8)}
 	player := &fakePlayer{}
-	s := NewQueueSpeaker(ctx, zap.NewNop().Sugar(), synth, player, 0, nil)
+	s := NewQueueSpeaker(ctx, zap.NewNop().Sugar(), synth, player, 0, nil, nil)
 	defer s.Close()
 
 	s.Speak("first", false)
@@ -150,7 +150,7 @@ func TestReplaceNotQueue(t *testing.T) {
 func TestSpeakNeverBlocks(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	synth := &fakeSynth{gate: make(chan struct{}), started: make(chan string, 1)}
-	s := NewQueueSpeaker(ctx, zap.NewNop().Sugar(), synth, &fakePlayer{}, 0, nil)
+	s := NewQueueSpeaker(ctx, zap.NewNop().Sugar(), synth, &fakePlayer{}, 0, nil, nil)
 	defer func() {
 		cancel()
 		close(synth.gate)
@@ -171,4 +171,60 @@ func TestSpeakNeverBlocks(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Speak blocked while the worker was busy")
 	}
+}
+
+func TestOnPlayedOnlyForPlayedLines(t *testing.T) {
+	ctx := t.Context()
+	synth := &fakeSynth{gate: make(chan struct{}), started: make(chan string, 8)}
+	var mu sync.Mutex
+	var played []string
+	s := NewQueueSpeaker(ctx, zap.NewNop().Sugar(), synth, &fakePlayer{}, 35*time.Second, func() time.Time { return time.Unix(1000, 0) }, func(text string) {
+		mu.Lock()
+		played = append(played, text)
+		mu.Unlock()
+	})
+	defer s.Close()
+
+	s.Speak("first", false)
+	<-synth.started
+	s.Speak("dropped by cooldown", false)
+	s.Speak("replaced", true)
+	s.Speak("kept", true)
+	close(synth.gate)
+	s.Wait(ctx)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"first", "kept"}; !reflect.DeepEqual(played, want) {
+		t.Fatalf("played=%v want %v", played, want)
+	}
+}
+
+func TestNoopSpeakerReportsPlayed(t *testing.T) {
+	var got []string
+	n := NewNoopSpeaker(zap.NewNop().Sugar(), func(text string) { got = append(got, text) })
+	n.Speak("hello", false)
+	if !reflect.DeepEqual(got, []string{"hello"}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestWaitReturnsOnCancelWithoutLeak(t *testing.T) {
+	synth := &fakeSynth{gate: make(chan struct{}), started: make(chan string, 1)}
+	s := NewQueueSpeaker(t.Context(), zap.NewNop().Sugar(), synth, &fakePlayer{}, 0, nil, nil)
+	s.Speak("stuck", false)
+	<-synth.started
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Wait(ctx); close(done) }()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Wait did not return after ctx cancel")
+	}
+	close(synth.gate)
+	s.Wait(t.Context())
+	s.Close()
 }

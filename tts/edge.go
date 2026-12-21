@@ -17,11 +17,12 @@ import (
 )
 
 const (
-	edgeTimeout     = 20 * time.Second
-	edgeReadLimit   = 1 << 20
-	edgeMaxAttempts = 2
-	pathAudio       = "audio"
-	pathTurnEnd     = "turn.end"
+	EDGE_TIMEOUT      = 20 * time.Second
+	EDGE_READ_LIMIT   = 1 << 20
+	EDGE_MAX_ATTEMPTS = 2
+	EDGE_MAX_AUDIO    = 8 << 20
+	PATH_AUDIO        = "audio"
+	PATH_TURN_END     = "turn.end"
 )
 
 type Synthesizer interface {
@@ -39,11 +40,11 @@ var _ Synthesizer = (*Edge)(nil)
 func NewEdge(voice string) *Edge { return &Edge{voice: voice} }
 
 func (e *Edge) Synthesize(ctx context.Context, text string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, edgeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, EDGE_TIMEOUT)
 	defer cancel()
 
 	var lastErr error
-	for attempt := 0; attempt < edgeMaxAttempts; attempt++ {
+	for attempt := 0; attempt < EDGE_MAX_ATTEMPTS; attempt++ {
 		audio, retry, err := e.synthesizeOnce(ctx, text)
 		if err == nil {
 			return audio, nil
@@ -61,10 +62,10 @@ func (e *Edge) synthesizeOnce(ctx context.Context, text string) (audio []byte, r
 	if err != nil {
 		return nil, false, err
 	}
-	url := fmt.Sprintf("%s&ConnectionId=%s&Sec-MS-GEC=%s&Sec-MS-GEC-Version=%s", edgeWSSURL, newID(), token, edgeSecMSGECVersion)
+	url := fmt.Sprintf("%s&ConnectionId=%s&Sec-MS-GEC=%s&Sec-MS-GEC-Version=%s", EDGE_WSSURL, newID(), token, EDGE_SEC_MSGEC_VERSION)
 	header := http.Header{}
-	header.Set("User-Agent", edgeUserAgent)
-	header.Set("Origin", edgeOrigin)
+	header.Set("User-Agent", EDGE_USER_AGENT)
+	header.Set("Origin", EDGE_ORIGIN)
 	header.Set("Pragma", "no-cache")
 	header.Set("Cache-Control", "no-cache")
 	header.Set("Accept-Language", "en-US,en;q=0.9")
@@ -79,7 +80,7 @@ func (e *Edge) synthesizeOnce(ctx context.Context, text string) (audio []byte, r
 		return nil, false, fmt.Errorf("connecting to edge tts: %w", err)
 	}
 	defer func() { _ = conn.CloseNow() }()
-	conn.SetReadLimit(edgeReadLimit)
+	conn.SetReadLimit(EDGE_READ_LIMIT)
 
 	if err := conn.Write(ctx, websocket.MessageText, []byte(configMessage())); err != nil {
 		return nil, false, fmt.Errorf("sending edge tts config: %w", err)
@@ -95,7 +96,7 @@ func (e *Edge) synthesizeOnce(ctx context.Context, text string) (audio []byte, r
 			return nil, false, fmt.Errorf("reading edge tts: %w", err)
 		}
 		if typ == websocket.MessageText {
-			if strings.Contains(string(data), "Path:"+pathTurnEnd) {
+			if strings.Contains(string(data), "Path:"+PATH_TURN_END) {
 				break
 			}
 			continue
@@ -104,12 +105,22 @@ func (e *Edge) synthesizeOnce(ctx context.Context, text string) (audio []byte, r
 		if err != nil {
 			return nil, false, err
 		}
-		buf.Write(chunk)
+		if err := appendCapped(&buf, chunk); err != nil {
+			return nil, false, err
+		}
 	}
 	if buf.Len() == 0 {
 		return nil, false, errors.New("edge tts returned no audio")
 	}
 	return buf.Bytes(), false, nil
+}
+
+func appendCapped(buf *bytes.Buffer, chunk []byte) error {
+	if buf.Len()+len(chunk) > EDGE_MAX_AUDIO {
+		return fmt.Errorf("edge tts audio exceeds %d bytes", EDGE_MAX_AUDIO)
+	}
+	buf.Write(chunk)
+	return nil
 }
 
 // audioChunk extracts the payload of a binary frame: 2-byte header length, headers, audio.
@@ -121,7 +132,7 @@ func audioChunk(data []byte) ([]byte, error) {
 	if hl+2 > len(data) {
 		return nil, errors.New("edge tts binary frame header overruns the frame")
 	}
-	if !bytes.Contains(data[2:2+hl], []byte("Path:"+pathAudio)) {
+	if !bytes.Contains(data[2:2+hl], []byte("Path:"+PATH_AUDIO)) {
 		return nil, errors.New("edge tts binary frame is not audio")
 	}
 	return data[2+hl:], nil
@@ -132,7 +143,7 @@ func configMessage() string {
 		"Content-Type:application/json; charset=utf-8\r\n" +
 		"Path:speech.config\r\n\r\n" +
 		`{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},` +
-		`"outputFormat":"` + edgeOutputFormat + `"}}}}` + "\r\n"
+		`"outputFormat":"` + EDGE_OUTPUT_FORMAT + `"}}}}` + "\r\n"
 }
 
 func ssmlMessage(voice, text string) string {

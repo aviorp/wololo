@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	DEFAULT_TIMEOUT = 30 * time.Second
-	JSON_MIME       = "application/json"
-	callTemperature = 0.3
+	DEFAULT_TIMEOUT  = 30 * time.Second
+	JSON_MIME        = "application/json"
+	CALL_TEMPERATURE = 0.3
 )
 
 type Gemini struct {
@@ -45,7 +45,7 @@ func (g *Gemini) Generate(ctx context.Context, req Request) (string, error) {
 	if len(req.Image) > 0 {
 		parts = append(parts, genai.NewPartFromBytes(req.Image, req.ImageMIME))
 	}
-	temp := float32(callTemperature)
+	temp := float32(CALL_TEMPERATURE)
 	cfg := &genai.GenerateContentConfig{
 		ResponseMIMEType: JSON_MIME,
 		Temperature:      &temp,

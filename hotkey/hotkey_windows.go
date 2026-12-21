@@ -13,13 +13,13 @@ import (
 )
 
 const (
-	hotkeyID    = 1
-	modNoRepeat = 0x4000
-	vkF8        = 0x77
-	wmHotkey    = 0x0312
-	wmQuit      = 0x0012
-	wmNull      = 0x0000
-	pmNoRemove  = 0x0000
+	HOTKEY_ID     = 1
+	MOD_NO_REPEAT = 0x4000
+	VK_F8         = 0x77
+	WM_HOTKEY     = 0x0312
+	WM_QUIT       = 0x0012
+	WM_NULL       = 0x0000
+	PM_NO_REMOVE  = 0x0000
 )
 
 var (
@@ -55,24 +55,32 @@ func Listen(ctx context.Context, log *zap.SugaredLogger) (<-chan struct{}, error
 
 		var m msg
 		// Force creation of this thread's message queue before anything posts to it.
-		procPeekMessage.Call(uintptr(unsafe.Pointer(&m)), 0, wmNull, wmNull, pmNoRemove)
+		_, _, _ = procPeekMessage.Call(uintptr(unsafe.Pointer(&m)), 0, WM_NULL, WM_NULL, PM_NO_REMOVE)
 
-		r, _, callErr := procRegisterHotKey.Call(0, hotkeyID, modNoRepeat, vkF8)
+		r, _, callErr := procRegisterHotKey.Call(0, HOTKEY_ID, MOD_NO_REPEAT, VK_F8)
 		if r == 0 {
 			ready <- fmt.Errorf("registering F8 (is another program using it?): %w", callErr)
 			return
 		}
-		defer procUnregisterHotKey.Call(0, hotkeyID)
+		defer func() {
+			if r, _, callErr := procUnregisterHotKey.Call(0, HOTKEY_ID); r == 0 {
+				log.Warnw("unregistering F8 failed", "error", callErr)
+			}
+		}()
 
 		threadID <- windows.GetCurrentThreadId()
 		ready <- nil
 
 		for {
-			ret, _, _ := procGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
-			if int32(ret) <= 0 {
+			ret, _, callErr := procGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+			if int32(ret) < 0 {
+				log.Errorw("hotkey message loop failed, F8 is disabled", "error", callErr)
 				return
 			}
-			if m.message == wmHotkey {
+			if ret == 0 {
+				return
+			}
+			if m.message == WM_HOTKEY {
 				select {
 				case ch <- struct{}{}:
 				default:
@@ -87,7 +95,9 @@ func Listen(ctx context.Context, log *zap.SugaredLogger) (<-chan struct{}, error
 	tid := <-threadID
 	go func() {
 		<-ctx.Done()
-		procPostThreadMsg.Call(uintptr(tid), wmQuit, 0, 0)
+		if r, _, callErr := procPostThreadMsg.Call(uintptr(tid), WM_QUIT, 0, 0); r == 0 {
+			log.Warnw("stopping hotkey thread failed", "error", callErr)
+		}
 	}()
 	log.Infow("scout snap: press F8")
 	return ch, nil

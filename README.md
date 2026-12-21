@@ -26,6 +26,11 @@ A real-time strategic coach for Age of Empires IV. It looks at your screen every
    make build-mac       # bin/wololo
    make build-windows   # bin/wololo.exe
    ```
+   No `make` (for example on Windows, in PowerShell):
+   ```
+   go build -trimpath -o bin\wololo.exe .\cmd\wololo
+   ```
+   Or download a ready `wololo.exe` from the [releases page](https://github.com/aviorp/wololo/releases).
 4. Copy `bin/wololo.exe` and the `guides/` folder to the Windows machine.
 
 In AoE4 use **borderless fullscreen** (Options > Graphics > Display Mode). Exclusive fullscreen can give black frames to screen capture. wololo warns in the log when a frame is almost black.

@@ -1,6 +1,7 @@
 package tts
 
 import (
+	"bytes"
 	"encoding/binary"
 	"regexp"
 	"strings"
@@ -108,5 +109,35 @@ func TestClockSkew(t *testing.T) {
 	}
 	if d := time.Until(c.now()); d < 59*time.Minute || d > 61*time.Minute {
 		t.Fatalf("skew not applied: %v", d)
+	}
+}
+
+func TestSecMSGECKnownAnswer(t *testing.T) {
+	tests := []struct {
+		unix int64
+		want string
+	}{
+		{1700000000, "2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2"},
+		{1750000123, "B029A7426816F097-4579D112DC47FC3BF432B499C0A282F427C659474AF9BF5FA33CE2C003F9E9C2"},
+		{1800001234, "D276AF2C12AD095A-193CE0408B550CA7AB9A021DB944A6DD4F0413E55BA2CACD138D2D6611AA080F"},
+	}
+	for _, tt := range tests {
+		got, err := secMSGEC(time.Unix(tt.unix, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tt.want {
+			t.Errorf("unix %d: got %s want %s", tt.unix, got, tt.want)
+		}
+	}
+}
+
+func TestAppendCapped(t *testing.T) {
+	var buf bytes.Buffer
+	if err := appendCapped(&buf, make([]byte, EDGE_MAX_AUDIO)); err != nil {
+		t.Fatalf("exactly the cap must pass: %v", err)
+	}
+	if err := appendCapped(&buf, []byte{1}); err == nil {
+		t.Fatal("one byte over the cap must fail")
 	}
 }

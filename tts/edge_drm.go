@@ -15,9 +15,9 @@ import (
 // do not "simplify" them to a plain SHA-256.
 
 const (
-	winEpochSeconds = 11644473600
-	tokenWindow     = 300
-	ticksPerSecond  = 10_000_000
+	WIN_EPOCH_SECONDS = 11644473600
+	TOKEN_WINDOW      = 300
+	TICKS_PER_SECOND  = 10_000_000
 )
 
 var (
@@ -46,16 +46,16 @@ var (
 )
 
 const (
-	sha256Adjustment       uint32 = 0xC9DC06A7
-	sha256Sigma0Adjustment uint32 = 0x059C0B80
-	sha256Sigma1Adjustment uint32 = 0x000B92C0
-	cs64Factor             uint32 = 0x82893933
-	cs64Adjustment0        uint32 = 0xF2F90B1A
-	cs64Adjustment1        uint32 = 0x0B1A0000
-	sha256BlockWords              = 64
-	sha256FirstRound              = 14
-	sha256SaltLen                 = 7
-	sha256PrefixLen               = 57
+	SHA256_ADJUSTMENT        uint32 = 0xC9DC06A7
+	SHA256_SIGMA0_ADJUSTMENT uint32 = 0x059C0B80
+	SHA256_SIGMA1_ADJUSTMENT uint32 = 0x000B92C0
+	CS64_FACTOR              uint32 = 0x82893933
+	CS64_ADJUSTMENT0         uint32 = 0xF2F90B1A
+	CS64_ADJUSTMENT1         uint32 = 0x0B1A0000
+	SHA256_BLOCK_WORDS              = 64
+	SHA256_FIRST_ROUND              = 14
+	SHA256_SALT_LEN                 = 7
+	SHA256_PREFIX_LEN               = 57
 )
 
 func sigma0(v uint32) uint32 {
@@ -68,19 +68,19 @@ func sigma1(v uint32) uint32 {
 
 func rol16(v uint32) uint32 { return bits.RotateLeft32(v, 16) }
 
-func expandSchedule(w *[sha256BlockWords]uint32, from int) {
-	for i := from; i < sha256BlockWords; i++ {
+func expandSchedule(w *[SHA256_BLOCK_WORDS]uint32, from int) {
+	for i := from; i < SHA256_BLOCK_WORDS; i++ {
 		w[i] = sigma1(w[i-2]) + w[i-7] + sigma0(w[i-15]) + w[i-16]
 	}
 }
 
-func sha256Rounds(state [8]uint32, w *[sha256BlockWords]uint32, first int) [8]uint32 {
+func sha256Rounds(state [8]uint32, w *[SHA256_BLOCK_WORDS]uint32, first int) [8]uint32 {
 	k := sha256K
-	if first == sha256FirstRound {
-		k[14] = sha256Adjustment
+	if first == SHA256_FIRST_ROUND {
+		k[14] = SHA256_ADJUSTMENT
 	}
 	a, b, c, d, e, f, g, h := state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7]
-	for i := first; i < sha256BlockWords; i++ {
+	for i := first; i < SHA256_BLOCK_WORDS; i++ {
 		s1 := bits.RotateLeft32(e, -6) ^ bits.RotateLeft32(e, -11) ^ bits.RotateLeft32(e, -25)
 		t1 := h + s1 + (g ^ (e & (f ^ g))) + k[i] + w[i]
 		s0 := bits.RotateLeft32(a, -2) ^ bits.RotateLeft32(a, -13) ^ bits.RotateLeft32(a, -22)
@@ -92,7 +92,7 @@ func sha256Rounds(state [8]uint32, w *[sha256BlockWords]uint32, first int) [8]ui
 
 // sha256Init is the cached first block for the 7-byte salt prefix.
 func sha256Init(prefix []byte) [8]uint32 {
-	var w [sha256BlockWords]uint32
+	var w [SHA256_BLOCK_WORDS]uint32
 	w[14] = uint32(prefix[0])<<16 | uint32(prefix[1])<<8 | uint32(prefix[2])
 	w[15] = binary.BigEndian.Uint32(prefix[3:7])
 	for i := 16; i < 30; i++ {
@@ -100,7 +100,7 @@ func sha256Init(prefix []byte) [8]uint32 {
 		if i-2 >= 14 {
 			s := sigma1(w[i-2])
 			if i == 16 {
-				s ^= sha256Sigma1Adjustment
+				s ^= SHA256_SIGMA1_ADJUSTMENT
 			}
 			v += s
 		}
@@ -110,15 +110,15 @@ func sha256Init(prefix []byte) [8]uint32 {
 		if i-15 >= 14 {
 			s := sigma0(w[i-15])
 			if i == 29 {
-				s ^= sha256Sigma0Adjustment
+				s ^= SHA256_SIGMA0_ADJUSTMENT
 			}
 			v += s
 		}
 		w[i] = v
 	}
-	w[30] = sigma1(w[28]) + w[23] + sigma0(w[15]) + w[14] + sha256Adjustment - sha256K[14]
+	w[30] = sigma1(w[28]) + w[23] + sigma0(w[15]) + w[14] + SHA256_ADJUSTMENT - sha256K[14]
 	expandSchedule(&w, 31)
-	working := sha256Rounds(sha256State, &w, sha256FirstRound)
+	working := sha256Rounds(sha256State, &w, SHA256_FIRST_ROUND)
 	var out [8]uint32
 	for i := range out {
 		out[i] = sha256Initial[i] + working[i]
@@ -127,18 +127,18 @@ func sha256Init(prefix []byte) [8]uint32 {
 }
 
 func tokenSHA256(data []byte) ([]byte, error) {
-	if len(data) < sha256SaltLen {
+	if len(data) < SHA256_SALT_LEN {
 		return nil, errors.New("token salt must contain at least seven bytes")
 	}
-	length := sha256PrefixLen + len(data)
-	padded := append([]byte(nil), data[sha256SaltLen:]...)
+	length := SHA256_PREFIX_LEN + len(data)
+	padded := append([]byte(nil), data[SHA256_SALT_LEN:]...)
 	padded = append(padded, 0x80)
 	padded = append(padded, make([]byte, ((55-length)%64+64)%64)...)
 	padded = binary.BigEndian.AppendUint64(padded, uint64(length)*8)
 
-	state := sha256Init(data[:sha256SaltLen])
+	state := sha256Init(data[:SHA256_SALT_LEN])
 	for off := 0; off < len(padded); off += 64 {
-		var w [sha256BlockWords]uint32
+		var w [SHA256_BLOCK_WORDS]uint32
 		for i := 0; i < 16; i++ {
 			w[i] = binary.BigEndian.Uint32(padded[off+i*4:])
 		}
@@ -172,7 +172,7 @@ func wordsLE(data []byte) []uint32 {
 func cs64Digest(data, digest []byte) (uint32, uint32) {
 	keyA := binary.LittleEndian.Uint32(digest[0:4]) | 1
 	keyB := binary.LittleEndian.Uint32(digest[4:8]) | 1
-	factors := [2]uint32{keyA * cs64Factor, keyB * cs64Factor}
+	factors := [2]uint32{keyA * CS64_FACTOR, keyB * CS64_FACTOR}
 
 	terms := make([]uint32, 0, len(cs64Coeffs)+len(data)/4+2)
 	offsets := make([]uint32, 0, cap(terms))
@@ -190,8 +190,8 @@ func cs64Digest(data, digest []byte) (uint32, uint32) {
 			offset = rol16(word) * 0xC31713DB
 		}
 		if i == 0 {
-			term += cs64Adjustment0 * factors[0]
-			offset += cs64Adjustment1
+			term += CS64_ADJUSTMENT0 * factors[0]
+			offset += CS64_ADJUSTMENT1
 		}
 		terms = append(terms, term)
 		offsets = append(offsets, offset)
@@ -225,9 +225,9 @@ func cs64Digest(data, digest []byte) (uint32, uint32) {
 
 // secMSGEC returns the Sec-MS-GEC token for the given (skew-corrected) time.
 func secMSGEC(now time.Time) (string, error) {
-	secs := now.Unix() + winEpochSeconds
-	secs -= secs % tokenWindow
-	data := []byte(fmt.Sprintf("%d%s", secs*ticksPerSecond, edgeTrustedClientToken))
+	secs := now.Unix() + WIN_EPOCH_SECONDS
+	secs -= secs % TOKEN_WINDOW
+	data := []byte(fmt.Sprintf("%d%s", secs*TICKS_PER_SECOND, EDGE_TRUSTED_CLIENT_TOKEN))
 
 	digest, err := tokenSHA256(data)
 	if err != nil {

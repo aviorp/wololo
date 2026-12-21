@@ -2,6 +2,7 @@ package capture
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -75,7 +76,7 @@ func TestListImagesSorted(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "sub.png"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ListImages(dir)
+	got, err := ListImages(context.Background(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func TestListImagesSorted(t *testing.T) {
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("got %v want %v", names, want)
 	}
-	if _, err := ListImages(filepath.Join(dir, "missing")); err == nil {
+	if _, err := ListImages(context.Background(), filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("expected error for missing dir")
 	}
 }
@@ -102,7 +103,7 @@ func TestPrepareFile(t *testing.T) {
 	if err := os.WriteFile(p, buf.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f, err := PrepareFile(p)
+	f, err := PrepareFile(context.Background(), p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,36 @@ func TestPrepareFile(t *testing.T) {
 	if cfg.Width != 1280 || cfg.Height != 640 {
 		t.Fatalf("size %dx%d", cfg.Width, cfg.Height)
 	}
-	if _, err := PrepareFile(filepath.Join(dir, "missing.png")); err == nil {
+	if _, err := PrepareFile(context.Background(), filepath.Join(dir, "missing.png")); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestPrepareFileRejectsHugeImage(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "big.png")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(f, image.NewGray(image.Rect(0, 0, 7681, 4321))); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareFile(context.Background(), p); err == nil {
+		t.Fatal("expected an error for an image above 8K")
+	}
+}
+
+func TestFileFunctionsHonourCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := PrepareFile(ctx, "x.png"); err == nil {
+		t.Fatal("PrepareFile ignored ctx")
+	}
+	if _, err := ListImages(ctx, "."); err == nil {
+		t.Fatal("ListImages ignored ctx")
 	}
 }
