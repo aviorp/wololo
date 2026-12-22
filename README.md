@@ -1,4 +1,4 @@
-# wololo
+<h1 align="center">wololo</h1>
 
 <p align="center">
   <img src="docs/wololo.gif" alt="Wololo" width="360">
