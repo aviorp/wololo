@@ -1,7 +1,7 @@
 # wololo
 
 <p align="center">
-  <img src="https://media1.tenor.com/m/zVjUwQbNKFYAAAAd/age-of-empire-stuff.gif" alt="Wololo" width="360">
+  <img src="docs/wololo.gif" alt="Wololo" width="360">
 </p>
 
 A real-time strategic coach for Age of Empires IV. It looks at your screen every few seconds (and on demand when you press a hotkey), keeps a small JSON timeline of the match, compares it with your civ guide and speaks one short callout into your headphones.
