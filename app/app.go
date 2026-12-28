@@ -153,10 +153,12 @@ func (a *App) Replay(ctx context.Context) error {
 }
 
 func (a *App) analyze(ctx context.Context, jpegBytes []byte, trigger coach.Trigger, file string) {
+	start := time.Now()
 	res, err := a.coach.Analyze(ctx, jpegBytes, trigger)
+	took := time.Since(start).Round(time.Millisecond)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			a.log.Errorw("analysis failed", "file", file, "error", err)
+			a.log.Errorw("analysis failed", "file", file, "took", took, "error", err)
 		}
 		return
 	}
@@ -164,7 +166,7 @@ func (a *App) analyze(ctx context.Context, jpegBytes []byte, trigger coach.Trigg
 	if err != nil {
 		a.log.Warnw("encoding state for log failed", "error", err)
 	}
-	a.log.Infow("analyzed", "file", file, "trigger", trigger, "urgency", res.Urgency, "reason", res.Reason, "state", string(stateJSON))
+	a.log.Infow("analyzed", "file", file, "trigger", trigger, "took", took, "urgency", res.Urgency, "reason", res.Reason, "state", string(stateJSON))
 	if res.Speak != "" {
 		a.speaker.Speak(res.Speak, res.Urgency == coach.URGENCY_HIGH)
 	}

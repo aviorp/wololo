@@ -1,6 +1,8 @@
 package llm
 
 import (
+	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -28,6 +30,25 @@ func TestToGenai(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := toGenai(tt.in); !reflect.DeepEqual(got, tt.want) {
 				t.Fatalf("got %+v want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsBadRequest(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"400", fmt.Errorf("wrapped: %w", genai.APIError{Code: 400}), true},
+		{"429", genai.APIError{Code: 429}, false},
+		{"other", errors.New("boom"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isBadRequest(tt.err); got != tt.want {
+				t.Fatalf("isBadRequest = %v, want %v", got, tt.want)
 			}
 		})
 	}

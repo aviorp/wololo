@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/genai"
@@ -19,6 +21,8 @@ type Gemini struct {
 	client  *genai.Client
 	model   string
 	timeout time.Duration
+	// Set after the API rejects the thinking level, so later calls skip it.
+	plainThinking atomic.Bool
 }
 
 var _ Client = (*Gemini)(nil)
@@ -57,7 +61,16 @@ func (g *Gemini) Generate(ctx context.Context, req Request) (string, error) {
 		cfg.ResponseSchema = toGenai(req.Schema)
 	}
 
-	resp, err := g.client.Models.GenerateContent(ctx, g.model, []*genai.Content{genai.NewContentFromParts(parts, genai.RoleUser)}, cfg)
+	contents := []*genai.Content{genai.NewContentFromParts(parts, genai.RoleUser)}
+	if !g.plainThinking.Load() {
+		cfg.ThinkingConfig = &genai.ThinkingConfig{ThinkingLevel: genai.ThinkingLevelMinimal}
+	}
+	resp, err := g.client.Models.GenerateContent(ctx, g.model, contents, cfg)
+	if err != nil && cfg.ThinkingConfig != nil && isBadRequest(err) {
+		g.plainThinking.Store(true)
+		cfg.ThinkingConfig = nil
+		resp, err = g.client.Models.GenerateContent(ctx, g.model, contents, cfg)
+	}
 	if err != nil {
 		return "", fmt.Errorf("gemini generate: %w", err)
 	}
@@ -66,6 +79,11 @@ func (g *Gemini) Generate(ctx context.Context, req Request) (string, error) {
 		return "", errors.New("gemini returned no text")
 	}
 	return text, nil
+}
+
+func isBadRequest(err error) bool {
+	var apiErr genai.APIError
+	return errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest
 }
 
 func toGenai(s *Schema) *genai.Schema {
